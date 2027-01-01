@@ -10,6 +10,10 @@ from OpenStreetMap data:
   - search data: search-*.sqlite
   - manifests describing these files: manifest.json
 
+Speed cameras of Ukraine in ua-extras.bin and ua-extras2.bin are not from OpenStreetMap: they come from
+the official lists of the National Police and the Ministry of Internal Affairs of Ukraine
+(patrolpolice.gov.ua, mvs.gov.ua, data.gov.ua — CC BY); see tools/roads/cameras_ua.csv.
+
 Not derived from OpenStreetMap: map-assets.tar (Noto Sans fonts, SIL OFL 1.1, and map
 icons from protomaps/basemaps-assets) — under their own licenses.
 
