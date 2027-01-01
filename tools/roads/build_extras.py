@@ -16,9 +16,12 @@ GNSS Nav iOS) додає камерам напрямок: з тегів `directi
     python3 build_extras.py extras-src.osm.pbf ua-extras.bin                       # UAREX001 (як було)
     python3 build_extras.py extras-src.osm.pbf ua-extras2.bin --format 2           # UAREX002 (з напрямком камер)
     python3 build_extras.py extras-src.osm.pbf kyiv-extras.bin --bbox 49.3,29.2,51.6,32.2
+    python3 build_extras.py extras-src.osm.pbf ua-extras2.bin --format 2 --cameras cameras_ua.csv
+--cameras (31.12.2026): камери — ЛИШЕ з цього файлу (офіційний перелік поліції / МВС), камери OSM не беруться зовсім; обмеження,
+переїзди й лежачі — з OSM, як і раніше. Без --cameras — усе з OSM (Ізраїль).
 Залежності: pip install osmium
 """
-import argparse, math, struct, sys, zlib
+import argparse, csv, math, struct, sys, zlib
 import osmium
 
 MAGIC = {1: b'UAREX001', 2: b'UAREX002'}
@@ -115,12 +118,40 @@ def put_varint(buf, v):
 def put_svarint(buf, v): put_varint(buf, (v << 1) ^ (v >> 63))
 
 
+def load_cameras(path, inside):
+    """Камери з CSV (id,lat,lon,maxspeed,dir,…; рядки з # — коментарі) → точки як у H.pois. dir — напрямок руху, градуси; порожньо —
+    в обидва боки. Будь-яка помилка в рядку зупиняє збирання: краще старий файл у релізі, ніж файл без частини камер."""
+    out, ids, total = [], set(), 0
+    with open(path, encoding='utf-8-sig', newline='') as f:
+        rd = csv.DictReader(ln for ln in f if ln.strip() and not ln.startswith('#'))
+        miss = {'id', 'lat', 'lon', 'maxspeed', 'dir'} - set(rd.fieldnames or [])
+        if miss: sys.exit(f'{path}: немає стовпців {sorted(miss)}')
+        for r in rd:
+            total += 1
+            try:
+                la, lo = float(r['lat']), float(r['lon'])
+                ms = int(r['maxspeed'] or 0)
+                d = int(r['dir']) if (r['dir'] or '').strip() else None
+                if not (-90 <= la <= 90 and -180 <= lo <= 180): raise ValueError('координати')
+                if not (ms == 0 or 5 <= ms <= 150): raise ValueError('maxspeed')
+                if d is not None and not 0 <= d < 360: raise ValueError('dir')
+                if not r['id'] or r['id'] in ids: raise ValueError('id порожній або повторюється')
+            except (TypeError, ValueError) as e:
+                sys.exit(f"{path}: рядок id={r.get('id')}: {e}")
+            ids.add(r['id'])
+            la, lo = int(round(la * 1e6)), int(round(lo * 1e6))
+            if inside(la, lo): out.append([la, lo, POI_CAMERA, ms, DIR_NONE if d is None else DIR_TRAVEL, d or 0])
+    if not total: sys.exit(f'{path}: жодної камери')
+    return out
+
+
 class H(osmium.SimpleHandler):
     """Перший прохід (з координатами вузлів у дорогах): точки, обмеження, азимут дороги біля камер forward/backward,
     відношення enforcement."""
-    def __init__(self, bbox):
+    def __init__(self, bbox, osm_cameras=True):
         super().__init__()
         self.bbox = bbox
+        self.osm_cameras = osm_cameras   # False — камери з --cameras
         self.lim = {}            # wayId → (fwd, bwd)
         self.pois = {}           # nodeId → [lat_udeg, lon_udeg, kind, maxspeed, dirKind, dirDeg]
         self.fb = {}             # nodeId камери → 'forward' | 'backward' (потрібен азимут дороги)
@@ -133,6 +164,7 @@ class H(osmium.SimpleHandler):
     def node(self, n):
         k = poi_kind(n.tags)
         if not k or not n.location.valid(): return
+        if k == POI_CAMERA and not self.osm_cameras: return
         la, lo = int(round(n.location.lat * 1e6)), int(round(n.location.lon * 1e6))
         if not self.inside(la, lo): return
         dk, dd = DIR_NONE, 0
@@ -162,6 +194,7 @@ class H(osmium.SimpleHandler):
             self.fbBr.setdefault(nr.ref, []).append(br)        # вузол на кількох дорогах (перехрестя) — вирішимо в кінці
 
     def relation(self, r):
+        if not self.osm_cameras: return
         t = r.tags
         if t.get('type') != 'enforcement' or t.get('enforcement') != 'maxspeed': return
         dev, fr, to = [], None, None
@@ -193,13 +226,15 @@ def main():
     ap.add_argument('src'); ap.add_argument('dst')
     ap.add_argument('--bbox', default=None, help='minlat,minlon,maxlat,maxlon — точки лише в рамці (обмеження — усі)')
     ap.add_argument('--format', type=int, default=1, choices=(1, 2), help='1 — UAREX001 (як було), 2 — UAREX002 з напрямком камер')
+    ap.add_argument('--cameras', default=None, help='CSV з камерами замість камер OSM (id,lat,lon,maxspeed,dir)')
     a = ap.parse_args()
     bbox = None
     if a.bbox:
         v = [float(x) for x in a.bbox.split(',')]
         if len(v) != 4: sys.exit('--bbox: потрібно 4 числа')
         bbox = tuple(int(x * 1e6) for x in v)
-    h = H(bbox)
+    h = H(bbox, osm_cameras=not a.cameras)
+    cams = load_cameras(a.cameras, h.inside) if a.cameras else []
     h.apply_file(a.src, locations=(a.format == 2))
     # forward / backward: вузол на кількох дорогах з різним напрямком (перехрестя) — невідомо (resolve)
     for nid, brs in h.fbBr.items():
@@ -244,7 +279,7 @@ def main():
         put_varint(body, wid - prev); prev = wid
         body.append(h.lim[wid][0]); body.append(h.lim[wid][1])
     pl = plo = 0
-    pois = sorted(tuple(p) for p in h.pois.values())
+    pois = sorted(tuple(p) for p in list(h.pois.values()) + cams)
     for la, lo, k, ms, dk, dd in pois:
         body.append(k)
         put_svarint(body, la - pl); put_svarint(body, lo - plo); pl, plo = la, lo
@@ -264,6 +299,7 @@ def main():
         ax = sum(1 for p in pois if p[2] == POI_CAMERA and p[4] == DIR_AXIS)
         tr = sum(1 for p in pois if p[2] == POI_CAMERA and p[4] == DIR_TRAVEL)
         msg += f'; камер з напрямком: вісь {ax}, рух {tr} (з них з відношень enforcement {n_rel}), без напрямку {kinds[0] - ax - tr}'
+    if a.cameras: msg += f'; камери — з {a.cameras} (OSM не враховано)'
     print(msg)
 
 

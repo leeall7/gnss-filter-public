@@ -49,10 +49,13 @@ Poi:
 - Обмеження: `maxspeed:forward` / `maxspeed:backward`, інакше `maxspeed`, інакше зона `maxspeed:type` чи
   `source:maxspeed` (UA:urban 50, UA:rural 90, UA:trunk 110, UA:motorway 130, UA:living_street 20). Невідоме не вигадуємо.
 - Відрізки UARDS001 зберігають порядок точок дороги, тож `fwd` / `bwd` застосовні до них напряму за `wayId`.
-- Камери: `highway=speed_camera` або `enforcement=maxspeed`; переїзди: лише `railway=level_crossing`
+- **Камери України — лише з `cameras_ua.csv`** (31.12.2026): офіційний перелік патрульної поліції / МВС, OSM для камер не
+  береться. `build_region.py` бере `cameras_<cc>.csv`, якщо він є поруч зі скриптом; інакше камери — з OSM (Ізраїль).
+  `dir` — напрямок руху машин (dirKind 2); порожньо — невідомо (dirKind 0, попередження в обидва боки).
+- Камери з OSM (де файла CSV немає): `highway=speed_camera` або `enforcement=maxspeed`; переїзди: лише `railway=level_crossing`
   (`railway=crossing` — пішохідний перехід через колію); лежачі: `traffic_calming=bump|hump|table|cushion|yes|dip|chicane`.
 
-- Напрямок камери (UAREX002):
+- Напрямок камери з OSM (UAREX002):
   - відношення `type=enforcement` + `enforcement=maxspeed` з членом-вузлом `device` і хоч одним із `from` / `to` —
     **напрямок руху** від `from` (або від `device`) до `to` (або до `device`) (dirKind 2); якщо одна з точок — сама камера
     (може стояти збоку дороги), точки мають бути ≥ 50 м одна від одної, інакше ≥ 5 м; відношення важить більше за тег
@@ -66,4 +69,5 @@ Poi:
   - `both`, кілька значень (`0;180`), діапазон (`0-90`), нерозпізнане — невідомо (dirKind 0).
 
 ## Ліцензія даних
-© OpenStreetMap contributors, ODbL 1.0 — як і UARDS001.
+© OpenStreetMap contributors, ODbL 1.0 — як і UARDS001. Камери України — офіційні дані Національної поліції та МВС України
+(patrolpolice.gov.ua, mvs.gov.ua; data.gov.ua — CC BY).

@@ -52,8 +52,9 @@ def roads(src, out, args, bbox=None):
     run([PY, tool('verify_roads.py'), out], txt=out[:-4] + '.txt')
 
 
-def extras(src, out, bbox=None, fmt2=False):
+def extras(src, out, bbox=None, fmt2=False, cameras=None):
     cmd = [PY, tool('build_extras.py'), src, out] + (['--format', '2'] if fmt2 else []) + (['--bbox', bbox] if bbox else [])
+    cmd += ['--cameras', cameras] if cameras else []
     run(cmd)
     run([PY, tool('verify_extras.py'), out], txt=out[:-4] + '.txt')
 
@@ -78,6 +79,11 @@ def main():
     if a.track == 'false':
         args.append('--no-track')
     need_extras = bool(r.get('extras')) or any(p.get('extras') for p in parts)
+    # tools/roads/cameras_<cc>.csv є — камери лише з нього (Україна, офіційний перелік; 31.12.2026); немає — з OSM (Ізраїль)
+    cams = tool(f'cameras_{cc}.csv')
+    cams = cams if os.path.exists(cams) else None
+    if need_extras:
+        print('камери: ' + (cams or 'OSM'), flush=True)
     if os.path.exists(a.publish):
         os.remove(a.publish)
 
@@ -90,8 +96,8 @@ def main():
         if not r.get('bbox_mode'):
             sys.exit(f'рамка дозволена лише для регіону з bbox_mode (не {cc})')
         if r.get('extras'):
-            extras('extras-src.osm.pbf', 'region-extras.bin', bbox=a.bbox)
-            extras('extras-src.osm.pbf', 'region-extras2.bin', bbox=a.bbox, fmt2=True)
+            extras('extras-src.osm.pbf', 'region-extras.bin', bbox=a.bbox, cameras=cams)
+            extras('extras-src.osm.pbf', 'region-extras2.bin', bbox=a.bbox, fmt2=True, cameras=cams)
         roads('roads-src.osm.pbf', 'region-roads.bin', args, bbox=a.bbox)
         print('рамка: зібрано region-*.bin (у roads-latest не йде)')
         return 0
@@ -111,14 +117,14 @@ def main():
         publish.extend([path, path[:-4] + '.txt'])
 
     if r.get('extras'):
-        extras('extras-src.osm.pbf', f'{cc}-extras.bin')
+        extras('extras-src.osm.pbf', f'{cc}-extras.bin', cameras=cams)
         # UAREX002 — з напрямком камер (GNSS Nav iOS 0.9.3+); UAREX001 лишається для старих застосунків
-        extras('extras-src.osm.pbf', f'{cc}-extras2.bin', fmt2=True)
+        extras('extras-src.osm.pbf', f'{cc}-extras2.bin', fmt2=True, cameras=cams)
     roads('roads-src.osm.pbf', f'{cc}-roads.bin', args)
     checked(f'{cc}-roads.bin', r['probe'])
     for p in parts:
         if p.get('extras'):
-            extras('extras-src.osm.pbf', f"{p['cc']}-extras.bin", bbox=p['bbox'])
+            extras('extras-src.osm.pbf', f"{p['cc']}-extras.bin", bbox=p['bbox'], cameras=cams)
         roads('roads-src.osm.pbf', f"{p['cc']}-roads.bin", args, bbox=p['bbox'])
         checked(f"{p['cc']}-roads.bin", p.get('probe', r['probe']))
 
